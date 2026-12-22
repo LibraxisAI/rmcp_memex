@@ -1,5 +1,5 @@
 # rmcp-memex
-[![Crates.io](https://img.shields.io/crates/v/rmcp-memex)](https://crates.io/crates/rmcp-memex) [![License](https://img.shields.io/crates/l/rmcp-memex)](LICENSE) [![Downloads](https://img.shields.io/crates/d/rmcp-memex)](https://crates.io/crates/rmcp-memex) [![CI](https://github.com/VetCoders/rmcp-memex/actions/workflows/ci.yml/badge.svg)](https://github.com/VetCoders/rmcp-memex/actions)
+[![Crates.io](https://img.shields.io/crates/v/rmcp-memex)](https://crates.io/crates/rmcp-memex) [![License](https://img.shields.io/crates/l/rmcp-memex)](LICENSE) [![Downloads](https://img.shields.io/crates/d/rmcp-memex)](https://crates.io/crates/rmcp-memex) [![CI](https://github.com/vetcoders/rmcp-memex/actions/workflows/ci.yml/badge.svg)](https://github.com/vetcoders/rmcp-memex/actions)
 
 `rmcp-memex` is a custom Rust MCP kernel providing RAG and long-term memory capabilities to AI agents via LanceDB.
 
@@ -11,10 +11,31 @@ It exposes two explicit transport modes from a single canonical surface:
 >
 > **MCP Contract:** The current MCP surface is intentionally tools-only. `initialize` advertises `tools`, while `resources/*` is not implemented yet.
 
+## Upgrading existing installations
+
+The Makefile and [AI hooks](ai-hooks/README.md) prefer
+`~/.rmcp-servers/rmcp-memex/lancedb` and fall back to `~/.ai-memories/lancedb`
+when only the older directory exists. No data is moved. If both exist,
+choose explicitly with `DB_PATH_DISK` on make commands and `MEMEX_DB_PATH`
+for hooks. Check your service configuration separately.
+
+Before upgrading, finish any active RAM session with the original version
+and original database path. Retire any legacy auto-snapshot loop before
+reusing its mount. New sessions use `MemexRAM-v2` so an older worker cannot
+mistake the new volume for its own. New loads record the source and RAM directory
+identities. Manual and scheduled snapshots refuse an unknown or changed
+pair. If already upgraded with an older volume mounted, stop writes, keep
+the volume mounted and copy its contents to a separate empty backup
+directory. Verify the backup and identify the original database before
+restoring or detaching. Do not reload over the mounted copy.
+
+On macOS, `make stop` attempts to unload both service labels. When only
+the older launch agent plist exists, `make start` continues to use it.
+
 ## Release Surface
 
-- Quick install: `curl -LsSf https://raw.githubusercontent.com/VetCoders/rmcp-memex/main/install.sh | sh`
-- Prebuilt binary bundles: [GitHub Releases](https://github.com/VetCoders/rmcp-memex/releases) uploaded from locally built and signed artifacts
+- Quick install: `curl -LsSf https://raw.githubusercontent.com/vetcoders/rmcp-memex/main/install.sh | sh`
+- Prebuilt binary bundles: [GitHub Releases](https://github.com/vetcoders/rmcp-memex/releases) uploaded from locally built and signed artifacts
 - Release runbook: [docs/RELEASE.md](docs/RELEASE.md)
 - Configuration guide: [docs/02_configuration.md](docs/02_configuration.md)
 - HTTP/SSE reference: [docs/HTTP_API.md](docs/HTTP_API.md)
@@ -24,7 +45,7 @@ It exposes two explicit transport modes from a single canonical surface:
 
 ```bash
 # Install from the latest GitHub Release
-curl -LsSf https://raw.githubusercontent.com/VetCoders/rmcp-memex/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/vetcoders/rmcp-memex/main/install.sh | sh
 
 # Start the MCP server
 rmcp-memex serve
@@ -205,7 +226,7 @@ use rmcp_memex::{MemexEngine, SearchMode};
 let engine = MemexEngine::for_app("my-app", "documents").await?;
 
 // Hybrid search with BM25 + vector fusion (recommended)
-let results = engine.search_hybrid("dragon mac studio", 10).await?;
+let results = engine.search_hybrid("host-a mac studio", 10).await?;
 for r in &results {
     println!("{}: {} (combined: {:.2}, vector: {:.2}, bm25: {:.2})",
         r.id, r.document, r.combined_score, r.vector_score, r.bm25_score);
@@ -497,7 +518,7 @@ MLX_MAX_BATCH_ITEMS=32
 
 **Quick install (recommended):**
 ```bash
-curl -LsSf https://raw.githubusercontent.com/VetCoders/rmcp-memex/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/vetcoders/rmcp-memex/main/install.sh | sh
 ```
 
 Prebuilt GitHub Release bundles are the canonical install path and avoid compiling
@@ -597,10 +618,10 @@ Configure in `~/.claude.json`:
 
 ```bash
 # Open the local dashboard
-rmcp-memex dashboard --db-path ~/.ai-memories/lancedb
+rmcp-memex dashboard --db-path ~/.rmcp-servers/rmcp-memex/lancedb
 
 # Start daemon
-rmcp-memex sse --db-path ~/.ai-memories/lancedb &
+rmcp-memex sse --db-path ~/.rmcp-servers/rmcp-memex/lancedb &
 
 # Health check
 curl http://localhost:8997/health
@@ -621,19 +642,19 @@ curl -N "http://localhost:8997/sse/search?query=context&namespace=agent1&limit=5
 
 ### Multi-Host Database Paths
 
-For setups with multiple machines (e.g., dragon, mgbook16), use per-host database paths:
+For setups with multiple machines (e.g., host-a, host-b), use per-host database paths:
 
 ```bash
 # Per-host paths (each machine gets own database)
-rmcp-memex serve --db-path ~/.ai-memories/lancedb.$(hostname -s)
+rmcp-memex serve --db-path ~/.rmcp-servers/rmcp-memex/lancedb.$(hostname -s)
 
 # Or use the wizard for machine-agnostic configuration
 rmcp-memex wizard
 ```
 
 The TUI wizard auto-detects hostname and offers:
-- **Shared mode**: `~/.ai-memories/lancedb` (same path everywhere)
-- **Per-host mode**: `~/.ai-memories/lancedb.dragon`, `~/.ai-memories/lancedb.mgbook16`, etc.
+- **Shared mode**: `~/.rmcp-servers/rmcp-memex/lancedb` (same path everywhere)
+- **Per-host mode**: `~/.rmcp-servers/rmcp-memex/lancedb.host-a`, `~/.rmcp-servers/rmcp-memex/lancedb.host-b`, etc.
 
 ### Configuration (TOML)
 
@@ -685,7 +706,7 @@ Intelligent query intent detection for automatic search mode selection:
 
 ```bash
 # Auto-detect query intent and select optimal mode
-rmcp-memex search -n memories -q "when did we buy dragon" --auto-route
+rmcp-memex search -n memories -q "when did we buy host-a" --auto-route
 # Output: Query intent: temporal (confidence: 0.70)
 #         Selects: hybrid mode with date boosting
 
@@ -695,7 +716,7 @@ rmcp-memex search -n code -q "who imports main.rs" --auto-route
 #         Consider: loctree query --kind who-imports --target main.rs
 
 # Deep exploration with all onion layers
-rmcp-memex dive -n memories -q "dragon" --verbose
+rmcp-memex dive -n memories -q "host-a" --verbose
 ```
 
 **Intent Types:**
@@ -817,5 +838,5 @@ Add to `~/.claude.json`:
 
 ---
 
-Vibecrafted with AI Agents by VetCoders (c)2025 The LibraxisAI Team
-Co-Authored-By: [Maciej](void@div0.space) & [Klaudiusz](the1st@whoai.am)
+Vibecrafted with AI Agents by Vetcoders (c)2025
+Co-Authored-By: Vetcoders <hello@vetcoders.io>

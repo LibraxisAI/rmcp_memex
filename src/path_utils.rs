@@ -71,15 +71,10 @@ fn is_under_allowed_base(path: &Path) -> Result<bool> {
 
     // Temporary directories are also allowed (for tests)
     // Note: On macOS, /var and /tmp are symlinks to /private/var and /private/tmp
-    if path.starts_with("/tmp")
+    Ok(path.starts_with("/tmp")
         || path.starts_with("/var/folders")
         || path.starts_with("/private/tmp")
-        || path.starts_with("/private/var/folders")
-    {
-        return Ok(true);
-    }
-
-    Ok(false)
+        || path.starts_with("/private/var/folders"))
 }
 
 /// Sanitize and validate a user-provided path.

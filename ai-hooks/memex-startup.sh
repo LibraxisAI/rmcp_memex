@@ -17,7 +17,7 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PA
 #   - SessionStart hook
 #
 # ============================================================================
-# Created by M&K (c)2026 The LibraxisAI Team
+# Created by vetcoders (c)2026
 # ============================================================================
 
 set -uo pipefail
@@ -25,10 +25,14 @@ set -uo pipefail
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-MEMEX_DB_PATH="${MEMEX_DB_PATH:-$HOME/.ai-memories/lancedb}"
+if [[ -z "${MEMEX_DB_PATH:-}" ]]; then
+    MEMEX_DB_PATH="$HOME/.rmcp-servers/rmcp-memex/lancedb"
+    if [[ ! -d "$MEMEX_DB_PATH" && -d "$HOME/.ai-memories/lancedb" ]]; then
+        MEMEX_DB_PATH="$HOME/.ai-memories/lancedb"
+    fi
+fi
 MEMEX_NAMESPACE="${MEMEX_NAMESPACE:-cloud}"
 MEMEX_LIMIT="${MEMEX_LIMIT:-3}"
-CACHE_FILE="/tmp/memex-startup-$(echo "$PWD" | md5 2>/dev/null || echo "$PWD" | md5sum | cut -c1-8).cache"
 CACHE_TTL=3600  # 1 hour
 
 # Quick exits
@@ -36,8 +40,11 @@ command -v rmcp-memex &>/dev/null || exit 0
 [[ ! -d "$MEMEX_DB_PATH" ]] && exit 0
 
 # ============================================================================
-# CACHE CHECK - only load once per project per hour
+# CACHE CHECK - only load once per project and database per hour
 # ============================================================================
+CACHE_KEY=$(printf '%s\0' "$PWD" "$MEMEX_DB_PATH" | md5 2>/dev/null ||
+    printf '%s\0' "$PWD" "$MEMEX_DB_PATH" | md5sum | cut -d ' ' -f 1)
+CACHE_FILE="${TMPDIR:-/tmp}/memex-startup-$CACHE_KEY.cache"
 if [[ -f "$CACHE_FILE" ]]; then
     # macOS stat vs Linux stat
     if stat -f%m "$CACHE_FILE" &>/dev/null; then
@@ -62,11 +69,11 @@ PROJECT_NAME=$(echo "$PROJECT_NAME" | tr '-_' ' ')
 SEARCH_RESULT=$(rmcp-memex search \
     -n "$MEMEX_NAMESPACE" \
     -q "$PROJECT_NAME" \
-    -k "$MEMEX_LIMIT" \
+    --limit "$MEMEX_LIMIT" \
     --db-path "$MEMEX_DB_PATH" 2>/dev/null) || exit 0
 
 # Check if we got results
-if ! echo "$SEARCH_RESULT" | grep -q '\[vec:\|score:'; then
+if ! grep -Eq '\[(combined|vec|bm25):|score:' <<< "$SEARCH_RESULT"; then
     touch "$CACHE_FILE"
     exit 0
 fi
