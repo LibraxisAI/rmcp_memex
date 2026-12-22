@@ -465,9 +465,13 @@ pub struct MemexCfg {
     pub deployment_mode: DeploymentMode,
 }
 
-fn wizard_db_path(home: &std::path::Path) -> &'static str {
-    if !home.join(".rmcp-servers/rmcp-memex/lancedb").is_dir()
-        && home.join(".ai-memories/lancedb").is_dir()
+fn wizard_db_path(home: &std::path::Path, mode: DbPathMode, hostname: &str) -> &'static str {
+    let name = match mode {
+        DbPathMode::Shared => "lancedb".to_owned(),
+        DbPathMode::PerHost => format!("lancedb.{hostname}"),
+    };
+    if !home.join(".rmcp-servers/rmcp-memex").join(&name).is_dir()
+        && home.join(".ai-memories").join(name).is_dir()
     {
         "~/.ai-memories/lancedb"
     } else {
@@ -481,7 +485,9 @@ impl Default for MemexCfg {
         Self {
             db_path: std::env::var_os("HOME")
                 .as_deref()
-                .map(|home| wizard_db_path(std::path::Path::new(home)))
+                .map(|home| {
+                    wizard_db_path(std::path::Path::new(home), DbPathMode::Shared, &hostname)
+                })
                 .unwrap_or("~/.rmcp-servers/rmcp-memex/lancedb")
                 .to_owned(),
             cache_mb: 4096,
@@ -509,6 +515,7 @@ impl MemexCfg {
 pub struct App {
     pub step: WizardStep,
     pub memex_cfg: MemexCfg,
+    db_path_edited: bool,
     pub config_path: String,
     /// Embedder configuration state (new EmbedderSetup step)
     pub embedder_state: EmbedderState,
@@ -607,6 +614,7 @@ impl App {
         Self {
             step: WizardStep::Welcome,
             memex_cfg: MemexCfg::default(),
+            db_path_edited: false,
             config_path: config_path.unwrap_or_else(|| DEFAULT_MEMEX_CONFIG_PATH.to_string()),
             embedder_state,
             embedding_config,
@@ -1051,13 +1059,26 @@ impl App {
 
     pub fn set_field_value(&mut self, field: usize, value: String) {
         match field {
-            0 => self.memex_cfg.db_path = value,
+            0 => {
+                self.memex_cfg.db_path = value;
+                self.db_path_edited = true;
+            }
             1 => {
                 // Toggle between shared and per-host
                 self.memex_cfg.db_path_mode = match self.memex_cfg.db_path_mode {
                     DbPathMode::Shared => DbPathMode::PerHost,
                     DbPathMode::PerHost => DbPathMode::Shared,
                 };
+                if !self.db_path_edited
+                    && let Some(home) = std::env::var_os("HOME")
+                {
+                    self.memex_cfg.db_path = wizard_db_path(
+                        std::path::Path::new(&home),
+                        self.memex_cfg.db_path_mode,
+                        &self.memex_cfg.hostname,
+                    )
+                    .to_owned();
+                }
             }
             2 => {
                 // Parse port or disable
@@ -1943,11 +1964,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let canonical = "~/.rmcp-servers/rmcp-memex/lancedb";
-        assert_eq!(wizard_db_path(home), canonical);
+        assert_eq!(wizard_db_path(home, DbPathMode::Shared, "test"), canonical);
         std::fs::create_dir_all(home.join(".ai-memories/lancedb")).unwrap();
-        assert_eq!(wizard_db_path(home), "~/.ai-memories/lancedb");
+        assert_eq!(
+            wizard_db_path(home, DbPathMode::Shared, "test"),
+            "~/.ai-memories/lancedb"
+        );
         std::fs::create_dir_all(home.join(".rmcp-servers/rmcp-memex/lancedb")).unwrap();
-        assert_eq!(wizard_db_path(home), canonical);
+        assert_eq!(wizard_db_path(home, DbPathMode::Shared, "test"), canonical);
+    }
+
+    #[test]
+    fn wizard_db_path_checks_the_selected_host_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let canonical = "~/.rmcp-servers/rmcp-memex/lancedb";
+        std::fs::create_dir_all(home.join(".ai-memories/lancedb.test")).unwrap();
+        assert_eq!(
+            wizard_db_path(home, DbPathMode::PerHost, "test"),
+            "~/.ai-memories/lancedb"
+        );
+        assert_eq!(
+            wizard_db_path(home, DbPathMode::PerHost, "other"),
+            canonical
+        );
+        assert_eq!(wizard_db_path(home, DbPathMode::Shared, "test"), canonical);
+        std::fs::create_dir_all(home.join(".rmcp-servers/rmcp-memex/lancedb.test")).unwrap();
+        assert_eq!(wizard_db_path(home, DbPathMode::PerHost, "test"), canonical);
+    }
+
+    #[test]
+    fn wizard_db_path_keeps_edited_base_on_toggle() {
+        let mut app = App::new(WizardConfig::default());
+        app.memex_cfg.hostname = "test".to_owned();
+        app.set_field_value(0, "~/custom".to_owned());
+        app.set_field_value(1, String::new());
+        assert_eq!(app.memex_cfg.resolved_db_path(), "~/custom.test");
+        app.set_field_value(1, String::new());
+        assert_eq!(app.memex_cfg.resolved_db_path(), "~/custom");
     }
 
     fn detected_provider(model: &str) -> DetectedProvider {
