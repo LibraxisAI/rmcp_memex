@@ -18,6 +18,9 @@ LAUNCHD_PLIST := $(HOME)/Library/LaunchAgents/com.vetcoders.rmcp-memex.plist
 
 # Disk paths
 DB_PATH_DISK := $(HOME)/.rmcp-servers/rmcp-memex/lancedb
+ifeq ($(shell test ! -d "$(DB_PATH_DISK)" && test -d "$(HOME)/.ai-memories/lancedb" && echo legacy),legacy)
+DB_PATH_DISK := $(HOME)/.ai-memories/lancedb
+endif
 LOG_DIR := $(HOME)/.rmcp-servers/rmcp-memex/logs
 HTTP_PORT := 8987
 
@@ -27,12 +30,13 @@ RAMDISK_SIZE_GB := 50
 RAMDISK_BLOCKS := $(shell echo $$(($(RAMDISK_SIZE_GB) * 1024 * 1024 * 2)))
 RAMDISK_MOUNT := /Volumes/$(RAMDISK_NAME)
 DB_PATH_RAM := $(RAMDISK_MOUNT)/lancedb
+ramdb = bash scripts/ramdisk-db.sh $(1) "$(RAMDISK_MOUNT)" "$(DB_PATH_DISK)"
 
 # Auto-detect: use RAM disk if mounted, otherwise disk
 DB_PATH := $(shell if [ -d "$(RAMDISK_MOUNT)" ]; then echo "$(DB_PATH_RAM)"; else echo "$(DB_PATH_DISK)"; fi)
 
 .PHONY: help build install start stop restart status logs health dashboard clean optimize \
-        ramdisk-create ramdisk-mount ramdisk-up ramdisk-down snapshot ramdisk-status
+        ramdisk-create ramdisk-load ramdisk-up ramdisk-down snapshot ramdisk-status auto-snapshot
 
 # ============================================================================
 # HELP
@@ -118,22 +122,12 @@ ramdisk-create: ## Create 50GB RAM disk (requires sudo for mount)
 		echo "RAM disk created at $(RAMDISK_MOUNT)"; \
 	fi
 
-ramdisk-load: ## Copy LanceDB from disk to RAM disk
-	@if [ ! -d "$(RAMDISK_MOUNT)" ]; then \
-		echo "ERROR: RAM disk not mounted. Run 'make ramdisk-create' first."; \
-		exit 1; \
-	fi
-	@echo "Copying LanceDB to RAM disk..."
-	@mkdir -p "$(DB_PATH_RAM)"
-	@if [ -d "$(DB_PATH_DISK)" ]; then \
-		rsync -av --progress "$(DB_PATH_DISK)/" "$(DB_PATH_RAM)/"; \
-		echo "Copied $$(du -sh $(DB_PATH_RAM) | cut -f1) to RAM disk"; \
-	else \
-		echo "No existing DB at $(DB_PATH_DISK), starting fresh"; \
-	fi
+ramdisk-load: ## Copy LanceDB from disk to a fresh RAM disk
+	@$(call ramdb,load)
 
-ramdisk-up: ramdisk-create ramdisk-load ## Create RAM disk, load DB, start service
-	@$(MAKE) stop 2>/dev/null || true
+ramdisk-up: ramdisk-create ## Create RAM disk, load DB, start service
+	@$(MAKE) stop
+	@$(MAKE) ramdisk-load
 	@sleep 1
 	@echo "Starting memex with RAM disk..."
 	@$(INSTALL_PATH) serve --db-path "$(DB_PATH_RAM)" --http-port $(HTTP_PORT) --http-only &
@@ -147,24 +141,14 @@ ramdisk-up: ramdisk-create ramdisk-load ## Create RAM disk, load DB, start servi
 	@echo "IMPORTANT: Run 'make snapshot' periodically to save to disk!"
 
 snapshot: ## Sync RAM disk to disk (backup)
-	@if [ ! -d "$(RAMDISK_MOUNT)" ]; then \
-		echo "No RAM disk mounted, nothing to snapshot"; \
-		exit 0; \
-	fi
-	@echo "Syncing RAM disk to disk..."
-	@rsync -av --delete "$(DB_PATH_RAM)/" "$(DB_PATH_DISK)/"
+	@$(call ramdb,snapshot)
 	@echo "Snapshot saved to $(DB_PATH_DISK)"
-	@echo "Size: $$(du -sh $(DB_PATH_DISK) | cut -f1)"
 
-ramdisk-down: snapshot ## Sync to disk and unmount RAM disk
-	@$(MAKE) stop 2>/dev/null || true
-	@if [ -d "$(RAMDISK_MOUNT)" ]; then \
-		echo "Unmounting RAM disk..."; \
-		hdiutil detach "$(RAMDISK_MOUNT)"; \
-		echo "RAM disk unmounted. Data saved to $(DB_PATH_DISK)"; \
-	else \
-		echo "No RAM disk to unmount"; \
-	fi
+ramdisk-down: ## Stop, sync to disk and unmount RAM disk
+	@$(call ramdb,check)
+	@$(MAKE) stop
+	@$(MAKE) snapshot
+	@hdiutil detach "$(RAMDISK_MOUNT)"
 
 ramdisk-status: ## Show RAM disk status
 	@echo "=== RAM Disk Status ==="
@@ -185,21 +169,12 @@ ramdisk-status: ## Show RAM disk status
 	@echo "Size: $$(du -sh $(DB_PATH_DISK) 2>/dev/null | cut -f1 || echo 'empty')"
 
 auto-snapshot: ## Start background snapshot daemon (every 15 min)
-	@if [ ! -d "$(RAMDISK_MOUNT)" ]; then \
-		echo "No RAM disk mounted, auto-snapshot not needed"; \
-		exit 0; \
-	fi
-	@echo "Starting auto-snapshot daemon (every 15 minutes)..."
-	@(while true; do \
-		sleep 900; \
-		if [ -d "$(RAMDISK_MOUNT)" ]; then \
-			echo "$$(date): Auto-snapshot starting..." >> $(LOG_DIR)/snapshot.log; \
-			rsync -a --delete "$(DB_PATH_RAM)/" "$(DB_PATH_DISK)/" 2>> $(LOG_DIR)/snapshot.log; \
-			echo "$$(date): Auto-snapshot complete" >> $(LOG_DIR)/snapshot.log; \
-		fi; \
-	done) &
-	@echo "Auto-snapshot daemon started (PID: $$!)"
-	@echo "Logs: $(LOG_DIR)/snapshot.log"
+	@$(call ramdb,check)
+	@mkdir -p "$(LOG_DIR)"
+	@(while sleep 900; do \
+		$(call ramdb,snapshot) || exit 1; \
+		echo "$$(date): Auto-snapshot complete"; \
+	done) >> "$(LOG_DIR)/snapshot.log" 2>&1 & echo "Auto-snapshot daemon started (PID: $$!)"
 
 # ============================================================================
 # DATABASE MAINTENANCE
@@ -241,8 +216,9 @@ down: stop ## Alias for stop
 
 ps: status ## Alias for status
 
-ram: ramdisk-up auto-snapshot ## Full RAM mode: create disk, load DB, start service + auto-snapshot
+ram: ramdisk-up ## Full RAM mode: create disk, load DB, start service + auto-snapshot
 	@echo ""
+	@$(MAKE) auto-snapshot
 	@echo "=== MEMEX FULL RAM MODE ACTIVE ==="
 	@echo "All 25GB+ in RAM. Auto-snapshot every 15 min."
 	@echo "Run 'make ramdisk-down' before shutdown!"
