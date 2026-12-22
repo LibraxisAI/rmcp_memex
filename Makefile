@@ -27,12 +27,14 @@ LOG_DIR := $(HOME)/.rmcp-servers/rmcp-memex/logs
 HTTP_PORT := 8987
 
 # RAM disk config (50GB = 104857600 blocks of 512 bytes)
-RAMDISK_NAME := MemexRAM
+# Older snapshot loops keep polling MemexRAM even after a detach.
+RAMDISK_NAME := MemexRAM-v2
+LEGACY_MOUNT := /Volumes/MemexRAM
 RAMDISK_SIZE_GB := 50
 RAMDISK_BLOCKS := $(shell echo $$(($(RAMDISK_SIZE_GB) * 1024 * 1024 * 2)))
 RAMDISK_MOUNT := /Volumes/$(RAMDISK_NAME)
 DB_PATH_RAM := $(RAMDISK_MOUNT)/lancedb
-ramdb = bash scripts/ramdisk-db.sh $(1) "$(RAMDISK_MOUNT)" "$(DB_PATH_DISK)"
+ramdb = bash scripts/ramdisk-db.sh $(1) "$(RAMDISK_MOUNT)" "$(DB_PATH_DISK)" "$(DB_PATH_RAM)"
 
 # Auto-detect: use RAM disk if mounted, otherwise disk
 DB_PATH := $(shell if [ -d "$(RAMDISK_MOUNT)" ]; then echo "$(DB_PATH_RAM)"; else echo "$(DB_PATH_DISK)"; fi)
@@ -64,7 +66,16 @@ install: build ## Build and install to ~/.cargo/bin
 # SERVICE MANAGEMENT (launchd)
 # ============================================================================
 
-start: ## Start memex service via launchd
+.PHONY: check-legacy-volume check-service-db
+check-legacy-volume:
+	@if [ -d "$(LEGACY_MOUNT)" ]; then \
+		echo "RAM disk: finish the legacy session before starting a new one" >&2; exit 1; \
+	fi
+
+check-service-db: check-legacy-volume
+	@if [ -d "$(RAMDISK_MOUNT)" ]; then $(call ramdb,check); fi
+
+start: check-service-db ## Start memex service via launchd
 	@if lsof -i :$(HTTP_PORT) >/dev/null 2>&1; then \
 		echo "Service already running on port $(HTTP_PORT)"; \
 	else \
@@ -90,7 +101,8 @@ stop: ## Stop memex service
 	@-pkill -f "$(BINARY) serve" 2>/dev/null
 	@echo "Stopped memex service"
 
-restart: stop ## Restart memex service
+restart: check-service-db ## Restart memex service
+	@$(MAKE) stop
 	@sleep 2
 	@$(MAKE) start
 
@@ -124,7 +136,7 @@ dashboard: ## Open dashboard in browser
 # RAM DISK (512GB workstation - full DB in RAM)
 # ============================================================================
 
-ramdisk-create: ## Create 50GB RAM disk (requires sudo for mount)
+ramdisk-create: check-legacy-volume ## Create 50GB RAM disk (requires sudo for mount)
 	@if [ -d "$(RAMDISK_MOUNT)" ]; then \
 		echo "RAM disk already exists at $(RAMDISK_MOUNT)"; \
 	else \
@@ -134,13 +146,11 @@ ramdisk-create: ## Create 50GB RAM disk (requires sudo for mount)
 		echo "RAM disk created at $(RAMDISK_MOUNT)"; \
 	fi
 
-ramdisk-load: ## Copy LanceDB from disk to a fresh RAM disk
+ramdisk-load: check-legacy-volume ## Copy LanceDB from disk to a fresh RAM disk
 	@$(call ramdb,load)
 
 ramdisk-up: ramdisk-create ## Create RAM disk, load DB, start service
-	@if [ -e "$(DB_PATH_RAM)" ] || [ -e "$(RAMDISK_MOUNT)/.memex-origin" ]; then \
-		echo "RAM disk: existing copy, refusing to stop the service and reload" >&2; exit 1; \
-	fi
+	@$(call ramdb,preflight)
 	@$(MAKE) stop
 	@$(MAKE) ramdisk-load
 	@sleep 1
@@ -187,8 +197,8 @@ auto-snapshot: ## Start background snapshot daemon (every 15 min)
 	@$(call ramdb,check)
 	@mkdir -p "$(LOG_DIR)"
 	@(while sleep 900; do \
-		$(call ramdb,snapshot) || exit 1; \
-		echo "$$(date): Auto-snapshot complete"; \
+		if $(call ramdb,snapshot); then echo "$$(date): Auto-snapshot complete"; \
+		else $(call ramdb,check) || exit 1; echo "$$(date): Snapshot failed, retrying next interval"; fi; \
 	done) >> "$(LOG_DIR)/snapshot.log" 2>&1 & echo "Auto-snapshot daemon started (PID: $$!)"
 
 # ============================================================================

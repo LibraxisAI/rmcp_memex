@@ -4,7 +4,7 @@ set -euo pipefail
 action=$1
 mount=$2
 disk=$3
-ram=$mount/lancedb
+ram=${4:?missing RAM database path}
 origin=$mount/.memex-origin
 
 fail() {
@@ -26,11 +26,15 @@ identity() {
 }
 
 [[ "$disk" == /* && "$mount" == /* && -d "$mount" ]] || fail "expected local absolute paths and a mounted volume"
+root=$(cd -P "$mount" && pwd -P)
+[[ "$ram" == /* && ! -L "$ram" && "$ram" != */ && "${ram##*/}" != .memex-origin ]] || fail "invalid RAM database path"
+parent=$(cd -P "$(dirname "$ram")" && pwd -P) || fail "missing RAM database parent"
+[[ "$parent/" == "$root/"* && "${ram##*/}" != . && "${ram##*/}" != .. ]] || fail "RAM database outside volume"
 case "$action" in
-    load)
-        [[ ! -e "$ram" && ! -e "$origin" ]] || fail "refusing to reload an existing copy"
+    preflight|load)
+        [[ ! -e "$ram" && ! -e "$origin" && ! -L "$origin" ]] || fail "refusing to reload an existing copy"
+        [[ "$action" == load ]] || exit 0
         mkdir -p "$disk"
-        root=$(cd -P "$mount" && pwd -P)
         target=$(cd -P "$disk" && pwd -P)
         [[ "$target/" != "$root/"* && "$root/" != "$target/"* && "$target" != / ]] || fail "overlapping paths"
         source_id=$(identity "$disk")

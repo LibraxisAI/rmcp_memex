@@ -20,7 +20,9 @@ choose explicitly with `DB_PATH_DISK` on make commands and `MEMEX_DB_PATH`
 for hooks. Check your service configuration separately.
 
 Before upgrading, finish any active RAM session with the original version
-and original database path. New loads record the source and RAM directory
+and original database path. Retire any legacy auto-snapshot loop before
+reusing its mount. New sessions use `MemexRAM-v2` so an older worker cannot
+mistake the new volume for its own. New loads record the source and RAM directory
 identities. Manual and scheduled snapshots refuse an unknown or changed
 pair. If already upgraded with an older volume mounted, stop writes, keep
 the volume mounted and copy its contents to a separate empty backup

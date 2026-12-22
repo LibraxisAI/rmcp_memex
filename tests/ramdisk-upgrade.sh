@@ -18,7 +18,7 @@ exit 0
 STUB
     chmod +x "$root/bin/$cmd"
 done
-run() { make -s RAMDISK_MOUNT="$mount" "$@"; }
+run() { make -s LEGACY_MOUNT="$root/previous" RAMDISK_MOUNT="$mount" "$@"; }
 reject() {
     if run "$@" >"$root/output" 2>&1; then
         echo "Unexpected success: $*" >&2
@@ -32,11 +32,28 @@ echo old > "$legacy/record"
 echo modified > "$mount/lancedb/record"
 mkdir -p "$canonical"
 echo independent > "$canonical/only"
-for target in snapshot ramdisk-down auto-snapshot ramdisk-load ramdisk-up; do
+for target in snapshot ramdisk-down auto-snapshot ramdisk-load ramdisk-up start restart; do
     reject "$target"
 done
 [[ ! -e "$CALLS" && $(cat "$canonical/only") == independent ]]
 [[ $(cat "$mount/lancedb/record") == modified ]]
+
+# Reject paths outside the volume before stopping the service.
+mount="$root/custom"
+mkdir "$mount"
+mkdir "$root/previous"
+reject ramdisk-up
+mv "$root/previous" "$root/detached"
+ln -s "$root" "$mount/escape"
+reject ramdisk-up DB_PATH_RAM="$mount/escape/foreign"
+reject ramdisk-up DB_PATH_RAM="$root/foreign"
+[[ ! -e "$CALLS" ]]
+run ramdisk-load DB_PATH_RAM="$mount/user db"
+echo session > "$mount/user db/record"
+reject ramdisk-down
+[[ ! -e "$CALLS" ]]
+run ramdisk-down DB_PATH_RAM="$mount/user db"
+[[ $(cat "$canonical/record") == session ]]
 
 # A legacy-only load stays bound when a new default appears later.
 mv "$canonical" "$root/other"
