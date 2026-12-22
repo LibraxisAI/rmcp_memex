@@ -69,11 +69,11 @@ PROJECT_NAME=$(echo "$PROJECT_NAME" | tr '-_' ' ')
 SEARCH_RESULT=$(rmcp-memex search \
     -n "$MEMEX_NAMESPACE" \
     -q "$PROJECT_NAME" \
-    -k "$MEMEX_LIMIT" \
+    --limit "$MEMEX_LIMIT" \
     --db-path "$MEMEX_DB_PATH" 2>/dev/null) || exit 0
 
 # Check if we got results
-if ! echo "$SEARCH_RESULT" | grep -q '\[vec:\|score:'; then
+if ! grep -Eq '\[(combined|vec|bm25):|score:' <<< "$SEARCH_RESULT"; then
     touch "$CACHE_FILE"
     exit 0
 fi

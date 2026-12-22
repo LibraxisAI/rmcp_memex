@@ -21,12 +21,12 @@ touch "$MEMEX_TEST_LOG"
 cat > "$HOME/.cargo/bin/rmcp-memex" <<'STUB'
 #!/bin/bash
 set -eu
-[[ "$1" == "search" ]] || exit 1
+[[ "$1" == "search" && "$6" == "--limit" && "$7" == 3 ]] || exit 1
 shift
 while [[ $# -gt 0 ]]; do
     if [[ "$1" == "--db-path" ]]; then
         printf '%s\n' "$2" >> "$MEMEX_TEST_LOG"
-        printf '%s\n' '[vec:0.8] hook-path fixture'
+        printf '%s\n' '[combined: 0.9, vec: 0.8, bm25: 1.0] hook-path fixture'
         exit 0
     fi
     shift

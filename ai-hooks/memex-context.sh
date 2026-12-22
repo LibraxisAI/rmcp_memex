@@ -89,11 +89,11 @@ fi
 SEARCH_RESULT=$(rmcp-memex search \
     -n "$MEMEX_NAMESPACE" \
     -q "$QUERY" \
-    -k "$MEMEX_LIMIT" \
+    --limit "$MEMEX_LIMIT" \
     --db-path "$MEMEX_DB_PATH" 2>/dev/null) || exit 0
 
 # Check if we got results (look for score indicators)
-if ! echo "$SEARCH_RESULT" | grep -q '\[vec:\|score:'; then
+if ! grep -Eq '\[(combined|vec|bm25):|score:' <<< "$SEARCH_RESULT"; then
     exit 0
 fi
 

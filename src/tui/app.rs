@@ -465,12 +465,25 @@ pub struct MemexCfg {
     pub deployment_mode: DeploymentMode,
 }
 
+fn wizard_db_path(home: &std::path::Path) -> &'static str {
+    if !home.join(".rmcp-servers/rmcp-memex/lancedb").is_dir()
+        && home.join(".ai-memories/lancedb").is_dir()
+    {
+        "~/.ai-memories/lancedb"
+    } else {
+        "~/.rmcp-servers/rmcp-memex/lancedb"
+    }
+}
+
 impl Default for MemexCfg {
     fn default() -> Self {
         let hostname = get_hostname();
         Self {
-            // New default path per requirements
-            db_path: "~/.rmcp-servers/rmcp-memex/lancedb".to_string(),
+            db_path: std::env::var_os("HOME")
+                .as_deref()
+                .map(|home| wizard_db_path(std::path::Path::new(home)))
+                .unwrap_or("~/.rmcp-servers/rmcp-memex/lancedb")
+                .to_owned(),
             cache_mb: 4096,
             log_level: "info".to_string(),
             max_request_bytes: 10 * 1024 * 1024, // 10MB
@@ -1924,6 +1937,18 @@ fn run_app(terminal: &mut Tui, app: &mut App) -> Result<()> {
 mod tests {
     use super::*;
     use crate::tui::detection::ProviderStatus;
+
+    #[test]
+    fn wizard_db_path_follows_existing_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let canonical = "~/.rmcp-servers/rmcp-memex/lancedb";
+        assert_eq!(wizard_db_path(home), canonical);
+        std::fs::create_dir_all(home.join(".ai-memories/lancedb")).unwrap();
+        assert_eq!(wizard_db_path(home), "~/.ai-memories/lancedb");
+        std::fs::create_dir_all(home.join(".rmcp-servers/rmcp-memex/lancedb")).unwrap();
+        assert_eq!(wizard_db_path(home), canonical);
+    }
 
     fn detected_provider(model: &str) -> DetectedProvider {
         DetectedProvider {
