@@ -42,6 +42,7 @@ jobs:
           bash tests/hook-paths.sh
           bash tests/ramdisk-upgrade.sh
           bash tests/launchd-upgrade.sh
+          bash tests/reindex-paths.sh
       - name: Rust fmt
         run: cargo fmt -- --check
       - name: Rust clippy

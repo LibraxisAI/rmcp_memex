@@ -20,8 +20,18 @@ echo -e "${BLUE}========================================${NC}"
 echo ""
 
 # Default paths
-MEMEX_DB="${MEMEX_DB:-$HOME/.rmcp-servers/rmcp-memex/lancedb}"
-MEMEX_SOURCES="${MEMEX_SOURCES:-$HOME/.rmcp-servers/rmcp-memex/sources}"
+if [[ -z "${MEMEX_DB:-}" ]]; then
+    MEMEX_DB="$HOME/.rmcp-servers/rmcp-memex/lancedb"
+    if [[ ! -d "$MEMEX_DB" && -d "$HOME/.ai-memories/lancedb" ]]; then
+        MEMEX_DB="$HOME/.ai-memories/lancedb"
+    fi
+fi
+if [[ -z "${MEMEX_SOURCES:-}" ]]; then
+    MEMEX_SOURCES="$HOME/.rmcp-servers/rmcp-memex/sources"
+    if [[ ! -d "$MEMEX_SOURCES" && -d "$HOME/.ai-memories/sources" ]]; then
+        MEMEX_SOURCES="$HOME/.ai-memories/sources"
+    fi
+fi
 BACKUP_DIR="${MEMEX_BACKUP:-$HOME/.rmcp-servers/rmcp-memex/backups}"
 
 # Parse arguments
@@ -58,14 +68,17 @@ while [[ $# -gt 0 ]]; do
             echo "  --dry-run           Show what would be done without doing it"
             echo "  --force             Skip confirmation prompts"
             echo "  -n, --namespace NS  Namespace to reindex (default: conversations)"
-            echo "  --db PATH           LanceDB path (default: ~/.rmcp-servers/rmcp-memex/lancedb)"
-            echo "  --sources PATH      Source files path (default: ~/.rmcp-servers/rmcp-memex/sources)"
+            echo "  --db PATH           LanceDB path (overrides MEMEX_DB)"
+            echo "  --sources PATH      Source files path (overrides MEMEX_SOURCES)"
             echo "  -h, --help          Show this help message"
             echo ""
             echo "Environment variables:"
             echo "  MEMEX_DB            LanceDB path"
             echo "  MEMEX_SOURCES       Source files path"
             echo "  MEMEX_BACKUP        Backup directory path"
+            echo ""
+            echo "Without overrides, lancedb and sources default to ~/.rmcp-servers/rmcp-memex/"
+            echo "and fall back to their respective ~/.ai-memories/ directories when needed."
             exit 0
             ;;
         *)
@@ -74,6 +87,17 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Match the CLI's home expansion when inspecting and backing up the database.
+case "$MEMEX_DB" in
+    "~") MEMEX_DB="$HOME" ;;
+    "~/"*) MEMEX_DB="$HOME/${MEMEX_DB:2}" ;;
+esac
+
+if [[ "$DRY_RUN" != "true" && ! -d "$MEMEX_SOURCES" ]]; then
+    echo -e "${RED}Error: No source directory found at $MEMEX_SOURCES${NC}" >&2
+    exit 1
+fi
 
 # Check if rmcp-memex is available
 if ! command -v rmcp-memex &> /dev/null; then
@@ -89,8 +113,6 @@ if [[ "$(uname)" == "Darwin" ]]; then
     ulimit -n 4096 2>/dev/null || echo -e "${YELLOW}Warning: Could not set ulimit (run as root if needed)${NC}"
 fi
 
-# Create backup directory
-mkdir -p "$BACKUP_DIR"
 BACKUP_TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_PATH="${BACKUP_DIR}/lancedb.backup.${BACKUP_TIMESTAMP}"
 
@@ -130,8 +152,8 @@ if [ "$DRY_RUN" == "true" ]; then
     echo -e "${YELLOW}DRY RUN MODE - No changes will be made${NC}"
     echo ""
     echo "Would execute:"
-    [ "$SKIP_BACKUP" != "true" ] && echo "  cp -r $MEMEX_DB $BACKUP_PATH"
-    echo "  rmcp-memex purge -n $NAMESPACE --force"
+    [ "$SKIP_BACKUP" != "true" ] && printf '  cp -r %q %q\n' "$MEMEX_DB" "$BACKUP_PATH"
+    printf '  rmcp-memex --db-path %q purge -n %q --force\n' "$MEMEX_DB" "$NAMESPACE"
 
     # Find source files
     if [ -d "$MEMEX_SOURCES" ]; then
@@ -147,6 +169,7 @@ if [ "$DRY_RUN" == "true" ]; then
 fi
 
 # Step 1: Backup existing LanceDB
+mkdir -p "$BACKUP_DIR"
 if [ "$SKIP_BACKUP" != "true" ]; then
     echo -e "${GREEN}[1/3] Backing up existing LanceDB...${NC}"
     cp -r "$MEMEX_DB" "$BACKUP_PATH"
@@ -157,7 +180,9 @@ fi
 
 # Step 2: Purge namespace
 echo -e "${GREEN}[2/3] Purging namespace '$NAMESPACE'...${NC}"
-rmcp-memex purge -n "$NAMESPACE" --force 2>/dev/null || echo "  (Namespace was already empty)"
+if ! rmcp-memex --db-path "$MEMEX_DB" purge -n "$NAMESPACE" --force; then
+    echo "Warning: purge failed. Continuing with an incremental index; old entries may remain." >&2
+fi
 
 # Step 3: Reindex from sources
 echo -e "${GREEN}[3/3] Reindexing with preserved timestamps...${NC}"
@@ -170,16 +195,16 @@ if [ -d "$MEMEX_SOURCES" ]; then
 
     if [ -f "$MERGED_JSONL" ]; then
         echo "  Found merged JSONL: $MERGED_JSONL"
-        rmcp-memex index "$MERGED_JSONL" -n "$NAMESPACE"
+        rmcp-memex --db-path "$MEMEX_DB" index "$MERGED_JSONL" -n "$NAMESPACE"
     elif [ -f "$MERGED_FILE" ]; then
         echo "  Found merged JSON: $MERGED_FILE"
-        rmcp-memex index "$MERGED_FILE" -n "$NAMESPACE"
+        rmcp-memex --db-path "$MEMEX_DB" index "$MERGED_FILE" -n "$NAMESPACE"
     else
         # Index individual files
         echo "  Indexing individual source files..."
         find "$MEMEX_SOURCES" -type f \( -name "*.json" -o -name "*.jsonl" -o -name "*.md" \) | while read -r file; do
             echo "    Indexing: $(basename "$file")"
-            rmcp-memex index "$file" -n "$NAMESPACE" 2>/dev/null || echo "      (skipped: $file)"
+            rmcp-memex --db-path "$MEMEX_DB" index "$file" -n "$NAMESPACE" 2>/dev/null || echo "      (skipped: $file)"
         done
     fi
 else
@@ -197,7 +222,7 @@ echo -e "${BLUE}Verifying timestamps preserved...${NC}"
 # Test search for year references
 for year in 2024 2025; do
     echo -n "  Searching for '$year': "
-    RESULT=$(rmcp-memex search -n "$NAMESPACE" -q "$year" -k 1 2>/dev/null || echo "error")
+    RESULT=$(rmcp-memex --db-path "$MEMEX_DB" search -n "$NAMESPACE" -q "$year" -l 1 2>/dev/null || echo "error")
     if echo "$RESULT" | grep -q "$year"; then
         echo -e "${GREEN}FOUND${NC}"
     elif echo "$RESULT" | grep -q "error\|No results"; then
