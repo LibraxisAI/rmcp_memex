@@ -14,7 +14,9 @@
 SHELL := /bin/bash
 BINARY := rmcp-memex
 INSTALL_PATH := $(HOME)/.cargo/bin/$(BINARY)
-LAUNCHD_PLIST := $(HOME)/Library/LaunchAgents/com.vetcoders.rmcp-memex.plist
+LAUNCHD_LABEL := com.vetcoders.rmcp-memex
+LEGACY_LABEL := ai.libraxis.rmcp-memex
+LAUNCHD_PLIST := $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
 
 # Disk paths
 DB_PATH_DISK := $(HOME)/.rmcp-servers/rmcp-memex/lancedb
@@ -66,15 +68,25 @@ start: ## Start memex service via launchd
 	@if lsof -i :$(HTTP_PORT) >/dev/null 2>&1; then \
 		echo "Service already running on port $(HTTP_PORT)"; \
 	else \
-		launchctl bootstrap gui/$$(id -u) $(LAUNCHD_PLIST) 2>/dev/null || \
-		launchctl kickstart gui/$$(id -u)/com.vetcoders.rmcp-memex 2>/dev/null || \
-		$(INSTALL_PATH) serve --db-path $(DB_PATH) --http-port $(HTTP_PORT) --http-only & \
+		label="$(LAUNCHD_LABEL)"; plist="$(LAUNCHD_PLIST)"; \
+		legacy="$(HOME)/Library/LaunchAgents/$(LEGACY_LABEL).plist"; \
+		if [ ! -f "$$plist" ] && [ -f "$$legacy" ]; then \
+			label="$(LEGACY_LABEL)"; plist="$$legacy"; \
+		fi; \
+		launchctl bootstrap gui/$$(id -u) "$$plist" 2>/dev/null || \
+		launchctl kickstart "gui/$$(id -u)/$$label" 2>/dev/null || \
+		{ "$(INSTALL_PATH)" serve --db-path "$(DB_PATH)" --http-port $(HTTP_PORT) --http-only & }; \
 		sleep 3; \
 		echo "Started memex on port $(HTTP_PORT)"; \
 	fi
 
 stop: ## Stop memex service
-	@-launchctl bootout gui/$$(id -u)/com.vetcoders.rmcp-memex 2>/dev/null
+	@failed=0; for label in $(LAUNCHD_LABEL) $(LEGACY_LABEL); do \
+		service="gui/$$(id -u)/$$label"; \
+		if ! launchctl bootout "$$service" 2>/dev/null && launchctl print "$$service" >/dev/null 2>&1; then \
+			echo "Could not unload $$label" >&2; failed=1; \
+		fi; \
+	done; exit $$failed
 	@-pkill -f "$(BINARY) serve" 2>/dev/null
 	@echo "Stopped memex service"
 
