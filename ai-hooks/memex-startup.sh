@@ -25,10 +25,14 @@ set -uo pipefail
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-MEMEX_DB_PATH="${MEMEX_DB_PATH:-$HOME/.rmcp-servers/rmcp-memex/lancedb}"
+if [[ -z "${MEMEX_DB_PATH:-}" ]]; then
+    MEMEX_DB_PATH="$HOME/.rmcp-servers/rmcp-memex/lancedb"
+    if [[ ! -d "$MEMEX_DB_PATH" && -d "$HOME/.ai-memories/lancedb" ]]; then
+        MEMEX_DB_PATH="$HOME/.ai-memories/lancedb"
+    fi
+fi
 MEMEX_NAMESPACE="${MEMEX_NAMESPACE:-cloud}"
 MEMEX_LIMIT="${MEMEX_LIMIT:-3}"
-CACHE_FILE="/tmp/memex-startup-$(echo "$PWD" | md5 2>/dev/null || echo "$PWD" | md5sum | cut -c1-8).cache"
 CACHE_TTL=3600  # 1 hour
 
 # Quick exits
@@ -36,8 +40,11 @@ command -v rmcp-memex &>/dev/null || exit 0
 [[ ! -d "$MEMEX_DB_PATH" ]] && exit 0
 
 # ============================================================================
-# CACHE CHECK - only load once per project per hour
+# CACHE CHECK - only load once per project and database per hour
 # ============================================================================
+CACHE_KEY=$(printf '%s\0' "$PWD" "$MEMEX_DB_PATH" | md5 2>/dev/null ||
+    printf '%s\0' "$PWD" "$MEMEX_DB_PATH" | md5sum | cut -d ' ' -f 1)
+CACHE_FILE="${TMPDIR:-/tmp}/memex-startup-$CACHE_KEY.cache"
 if [[ -f "$CACHE_FILE" ]]; then
     # macOS stat vs Linux stat
     if stat -f%m "$CACHE_FILE" &>/dev/null; then

@@ -24,7 +24,7 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PA
 #
 # CONFIGURATION (via environment):
 #   MEMEX_AUGMENT=0        - Disable all augmentation
-#   MEMEX_DB_PATH          - Path to lancedb (default: ~/.rmcp-servers/rmcp-memex/lancedb)
+#   MEMEX_DB_PATH          - Override the automatically detected LanceDB path
 #   MEMEX_NAMESPACE=cloud  - Namespace to search
 #   MEMEX_LIMIT=3          - Max memories to return
 #
@@ -42,7 +42,12 @@ set -uo pipefail
 # CONFIGURATION
 # ============================================================================
 MEMEX_AUGMENT="${MEMEX_AUGMENT:-1}"
-MEMEX_DB_PATH="${MEMEX_DB_PATH:-$HOME/.rmcp-servers/rmcp-memex/lancedb}"
+if [[ -z "${MEMEX_DB_PATH:-}" ]]; then
+    MEMEX_DB_PATH="$HOME/.rmcp-servers/rmcp-memex/lancedb"
+    if [[ ! -d "$MEMEX_DB_PATH" && -d "$HOME/.ai-memories/lancedb" ]]; then
+        MEMEX_DB_PATH="$HOME/.ai-memories/lancedb"
+    fi
+fi
 MEMEX_NAMESPACE="${MEMEX_NAMESPACE:-cloud}"
 MEMEX_LIMIT="${MEMEX_LIMIT:-3}"
 
