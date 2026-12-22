@@ -32,7 +32,7 @@ echo old > "$legacy/record"
 echo modified > "$mount/lancedb/record"
 mkdir -p "$canonical"
 echo independent > "$canonical/only"
-for target in snapshot ramdisk-down auto-snapshot ramdisk-load; do
+for target in snapshot ramdisk-down auto-snapshot ramdisk-load ramdisk-up; do
     reject "$target"
 done
 [[ ! -e "$CALLS" && $(cat "$canonical/only") == independent ]]

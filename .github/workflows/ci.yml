@@ -26,14 +26,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-      - name: Install protoc (Ubuntu)
+      - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
-      - name: Install protoc (macOS)
+          sudo apt-get install -y protobuf-compiler jq rsync
+      - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install protobuf
+        run: |
+          brew install protobuf
+          command -v jq || brew install jq
+          command -v rsync || brew install rsync
+      - name: Shell regression tests
+        run: |
+          bash tests/hook-paths.sh
+          bash tests/ramdisk-upgrade.sh
+          bash tests/launchd-upgrade.sh
       - name: Rust fmt
         run: cargo fmt -- --check
       - name: Rust clippy

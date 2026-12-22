@@ -11,6 +11,25 @@ It exposes two explicit transport modes from a single canonical surface:
 >
 > **MCP Contract:** The current MCP surface is intentionally tools-only. `initialize` advertises `tools`, while `resources/*` is not implemented yet.
 
+## Upgrading existing installations
+
+The Makefile and [AI hooks](ai-hooks/README.md) prefer
+`~/.rmcp-servers/rmcp-memex/lancedb` and fall back to `~/.ai-memories/lancedb`
+when only the older directory exists. No data is moved. If both exist,
+choose explicitly with `DB_PATH_DISK` on make commands and `MEMEX_DB_PATH`
+for hooks. Check your service configuration separately.
+
+Before upgrading, finish any active RAM session with the original version
+and original database path. New loads record the source and RAM directory
+identities. Manual and scheduled snapshots refuse an unknown or changed
+pair. If already upgraded with an older volume mounted, stop writes, keep
+the volume mounted and copy its contents to a separate empty backup
+directory. Verify the backup and identify the original database before
+restoring or detaching. Do not reload over the mounted copy.
+
+On macOS, `make stop` attempts to unload both service labels. When only
+the older launch agent plist exists, `make start` continues to use it.
+
 ## Release Surface
 
 - Quick install: `curl -LsSf https://raw.githubusercontent.com/vetcoders/rmcp-memex/main/install.sh | sh`

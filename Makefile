@@ -138,11 +138,14 @@ ramdisk-load: ## Copy LanceDB from disk to a fresh RAM disk
 	@$(call ramdb,load)
 
 ramdisk-up: ramdisk-create ## Create RAM disk, load DB, start service
+	@if [ -e "$(DB_PATH_RAM)" ] || [ -e "$(RAMDISK_MOUNT)/.memex-origin" ]; then \
+		echo "RAM disk: existing copy, refusing to stop the service and reload" >&2; exit 1; \
+	fi
 	@$(MAKE) stop
 	@$(MAKE) ramdisk-load
 	@sleep 1
 	@echo "Starting memex with RAM disk..."
-	@$(INSTALL_PATH) serve --db-path "$(DB_PATH_RAM)" --http-port $(HTTP_PORT) --http-only &
+	@"$(INSTALL_PATH)" serve --db-path "$(DB_PATH_RAM)" --http-port $(HTTP_PORT) --http-only &
 	@sleep 3
 	@echo ""
 	@echo "=== MEMEX RAM MODE ==="
